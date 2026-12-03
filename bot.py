@@ -269,7 +269,7 @@ async def nominate(
     db.commit()
     print(f"New nomination for {category} from {interaction.user.name}")
     name = discord.utils.escape_markdown(name)
-    await reply(interaction, f"You nominated {name} for {category}. Only mods can see this.")
+    await reply(interaction, f"You nominated {name} for {category}.")
 
 
 # Opt out of the awards
@@ -460,5 +460,3 @@ bot.tree.add_command(awards)
 if __name__ == "__main__":
     try:
         bot.run(TOKEN)
-    except discord.PrivilegedIntentsRequired:
-        raise SystemExit("Turn on Server Members Intent: Developer Portal > Bot.")
