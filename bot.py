@@ -458,5 +458,4 @@ async def post_polls(
 bot.tree.add_command(awards)
 
 if __name__ == "__main__":
-    try:
-        bot.run(TOKEN)
+    bot.run(TOKEN)
