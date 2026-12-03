@@ -35,6 +35,7 @@ if not TOKEN or not GUILD_ID.isdigit():
     raise SystemExit("Fill in DISCORD_TOKEN and GUILD_ID in .env first.")
 GUILD = discord.Object(id=int(GUILD_ID))
 MIN_DAYS_IN_SERVER = int(os.getenv("MIN_DAYS_IN_SERVER", "30"))
+MOD_LOG_ID = int(os.getenv("MOD_LOG_CHANNEL_ID") or 0)
 
 db = sqlite3.connect(os.path.join(HERE, "awards.db"))
 db.executescript(
@@ -205,6 +206,25 @@ class AwardsBot(discord.Client):
         print(f"Logged in as {self.user} on {server}. Nominations are {state}.")
         if MIN_DAYS_IN_SERVER == 0:
             print("MIN_DAYS_IN_SERVER is 0. Change it before going live.")
+
+    async def on_app_command_completion(self, interaction, command):
+        # Post mod commands to the mod log
+        if not MOD_LOG_ID or command.parent is not awards:
+            return
+        channel = self.get_channel(MOD_LOG_ID)
+        if channel is None:
+            print("Can't find the mod log. Check MOD_LOG_CHANNEL_ID.")
+            return
+        options = ", ".join(f"{name}: {value}" for name, value in interaction.namespace)
+        text = f"{interaction.user.mention} used /{command.qualified_name}"
+        if options:
+            text += f" ({options})"
+        try:
+            await channel.send(
+                discord.utils.escape_markdown(text), allowed_mentions=discord.AllowedMentions.none()
+            )
+        except discord.Forbidden:
+            print("No permission to post in the mod log.")
 
 
 bot = AwardsBot()

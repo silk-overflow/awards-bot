@@ -20,6 +20,6 @@ Notes:
 
 * `who` is required. As members type, it suggests server members.
 
-* Anyone who used `/optout` is hidden from the suggestions and can't be nominated, and nominations made before they opted out are left out of the export. 
+* Anyone who used `/optout` is hidden from the suggestions and can't be nominated
 
 * PROTOTYPE only
