@@ -1,0 +1,4 @@
+.env
+awards.db
+.venv/
+__pycache__/
