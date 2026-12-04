@@ -13,19 +13,21 @@ from discord import app_commands
 from dotenv import load_dotenv
 
 # Settings
-CATEGORIES = [
-    "Crashout of the Year",
-    "Ban of the Year",
-    "Shitposter of The Year",
-    "Best New User",
-    "Desperation Special Honoree",
-    "Best New Relationship",
-    "Most Offended User",
-    "Most Factually Correct User",
-    "Honorable Mention",
-]
-MAX_FINALISTS = 10
-CAPTION_LIMIT = 55 
+# Category name: short description shown to members (keep it under ~60 characters)
+CATEGORY_DESCRIPTIONS = {
+    "Crashout of the Year": "The most spectacular meltdown of the year",
+    "Ban of the Year": "The most memorable banishment of the year",
+    "Shitposter of The Year": "Posted the most gloriously pointless content",
+    "Best New User": "The best person who joined this year",
+    "Best New Relationship": "Enter the name of one person, and the couple will be voted on together",
+    "Most Offended User": "Took offense the most often",
+    "Most Factually Correct User": "Will tell you when you're wrong, and why",
+    "Most Likely to be a Bot": "Suspiciously robotic. We have questions.",
+    "Best Character Development of The Year": "Grew and changed the most this year",
+    "Desperation Special Honoree": "Tried the hardest, for better or worse",
+    "Honorable Mention": "Just deserves a shoutout that fits nowhere else",
+}
+CATEGORIES = list(CATEGORY_DESCRIPTIONS)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(HERE, ".env"))
@@ -64,7 +66,13 @@ db.executescript(
     """
 )
 
-CATEGORY_CHOICES = [app_commands.Choice(name=c, value=c) for c in CATEGORIES]
+def category_label(category, limit=100):
+    # "Name: description", cut to Discord's length limit
+    label = f"{category}: {CATEGORY_DESCRIPTIONS[category]}"
+    return label if len(label) <= limit else label[: limit - 3] + "..."
+
+
+CATEGORY_CHOICES = [app_commands.Choice(name=category_label(c), value=c) for c in CATEGORIES]
 
 
 # Helpers
@@ -87,7 +95,20 @@ def set_setting(key, value):
     db.commit()
 
 
+def get_time_setting(key):
+    value = get_setting(key)
+    return dt.datetime.fromisoformat(value) if value else None
+
+
+def discord_time(when):
+    # Shows in each reader's own time zone, e.g. "December 20, 2026 at 8:00 PM (in 5 days)"
+    return f"<t:{int(when.timestamp())}:f> (<t:{int(when.timestamp())}:R>)"
+
+
 def nominations_open():
+    deadline = get_time_setting("nominations_deadline")
+    if deadline and now() >= deadline:
+        return False
     return get_setting("nominations_open") == "yes"
 
 
@@ -158,6 +179,8 @@ def nomination_problem(member, category, nominee):
         return f"You need to be in the server for {MIN_DAYS_IN_SERVER} days to nominate."
     if category in used_categories(member.id):
         return f"You already nominated someone for {category}."
+    if nominee and nominee.id == member.id:
+        return "You can't nominate yourself. Pick someone else!"
     if nominee and opted_out(nominee.id):
         return "Unable to nominate this person."
     return None
@@ -242,13 +265,13 @@ async def on_command_error(interaction, error):
 async def open_categories(interaction: discord.Interaction, typed: str):
     used = used_categories(interaction.user.id)
     return [
-        app_commands.Choice(name=c, value=c)
+        app_commands.Choice(name=category_label(c), value=c)
         for c in CATEGORIES
         if c not in used and typed.lower() in c.lower()
     ]
 
 
-# Suggest members, hiding opted-out ones
+# Suggest members, hiding opted-out ones and the person nominating
 async def member_suggestions(interaction: discord.Interaction, typed: str):
     typed = normalize(typed)
     if not typed:
@@ -256,7 +279,7 @@ async def member_suggestions(interaction: discord.Interaction, typed: str):
     hidden = {user_id for (user_id,) in db.execute("SELECT user_id FROM optouts")}
     matches = [
         m for m in interaction.guild.members
-        if not m.bot and m.id not in hidden and any(typed in n for n in names(m))
+        if not m.bot and m.id not in hidden and m.id != interaction.user.id and any(typed in n for n in names(m))
     ]
     return [app_commands.Choice(name=member_label(m), value=str(m.id)) for m in matches[:25]]
 
@@ -289,7 +312,7 @@ async def nominate(
     db.commit()
     print(f"New nomination for {category} from {interaction.user.name}")
     name = discord.utils.escape_markdown(name)
-    await reply(interaction, f"You nominated {name} for {category}.")
+    await reply(interaction, f"You nominated {name} for {category} ({CATEGORY_DESCRIPTIONS[category]}).")
 
 
 # Opt out of the awards
@@ -305,6 +328,45 @@ async def optout(interaction: discord.Interaction):
     await reply(interaction, "You're opted out. Nobody can nominate you.")
 
 
+# Explain the awards to everyone w /awards-info
+@bot.tree.command(name="awards-info", description="How the awards work: current phase, deadline and rules")
+async def awards_info(interaction: discord.Interaction):
+    polls_channel = get_setting("polls_posted_in")
+    voting_ends = get_time_setting("voting_ends")
+    deadline = get_time_setting("nominations_deadline")
+    if nominations_open():
+        until = f"until {discord_time(deadline)}" if deadline else "with no end date set yet"
+        phase = f"**Nominations are open** {until}."
+    elif polls_channel and voting_ends and now() < voting_ends:
+        phase = f"**Voting is open** in <#{polls_channel}> until {discord_time(voting_ends)}."
+    elif polls_channel:
+        phase = f"**Voting has ended.** See the results in <#{polls_channel}>."
+    elif deadline and now() >= deadline:
+        phase = f"**Nominations closed** {discord_time(deadline)}. Voting starts soon."
+    else:
+        phase = "**Nominations aren't open right now.** Check back soon."
+
+    embed = discord.Embed(title="Novacord 2026 Best Of awards", description=phase)
+    embed.add_field(
+        name="How to take part",
+        value=(
+            "Use `/nominate`, pick a category, then pick a member.\n"
+            "Don't want to be nominated? Use `/optout` (this is permanent)."
+        ),
+        inline=False,
+    )
+    rules = [
+        "No self nominations.",
+        "One nomination per category.",
+        "Only 1 award per user.",
+        "The top nominees in each category are voted on.",
+    ]
+    if MIN_DAYS_IN_SERVER:
+        rules.append(f"You need to be in the server for {MIN_DAYS_IN_SERVER} days to nominate.")
+    embed.add_field(name="Rules", value="\n".join(f"- {r}" for r in rules), inline=False)
+    await reply(interaction, embed=embed)
+
+
 # Mod commands. Access: Server Settings > Integrations
 
 awards = app_commands.Group(
@@ -316,9 +378,18 @@ awards = app_commands.Group(
 
 # Turn nominations on
 @awards.command(name="open-nominations", description="Let members use /nominate")
-async def open_nominations(interaction: discord.Interaction):
+@app_commands.describe(days="How many days nominations stay open")
+async def open_nominations(
+    interaction: discord.Interaction, days: app_commands.Range[int, 1, 60] = None
+):
     set_setting("nominations_open", "yes")
-    await reply(interaction, "Nominations are open.")
+    if days:
+        deadline = now() + dt.timedelta(days=days)
+        set_setting("nominations_deadline", deadline.isoformat(timespec="seconds"))
+        await reply(interaction, f"Nominations are open until {discord_time(deadline)}.")
+    else:
+        set_setting("nominations_deadline", "")
+        await reply(interaction, "Nominations are open with no end date.")
 
 
 # Turn nominations off
@@ -328,23 +399,54 @@ async def close_nominations(interaction: discord.Interaction):
     await reply(interaction, "Nominations are closed.")
 
 
-# Show counts and finalists
-@awards.command(name="status", description="Nomination counts and finalists for each category")
+# Show counts, top nominees and finalists
+@awards.command(name="status", description="Nomination counts, top nominees and finalists for each category")
 async def status(interaction: discord.Interaction):
-    counts = Counter(row[0] for row in visible_nominations())
+    rows = visible_nominations()
+    counts = Counter(row[0] for row in rows)
+    # Count each nominee once per category (same person typed differently counts together)
+    times = Counter(nominee_key(row) for row in rows)
+    shown_name = {nominee_key(row): row[1] for row in rows}
     (optout_count,) = db.execute("SELECT COUNT(*) FROM optouts").fetchone()
     state = "open" if nominations_open() else "closed"
-    embed = discord.Embed(
-        title="Awards status",
-        description=f"Nominations are {state}. {optout_count} member(s) opted out.",
-    )
+
+    # Two fields per category so neither goes over Discord's 1024-character field limit
+    fields = []
     for category in CATEGORIES:
         finalists = finalists_for(category)
-        lines = [f"{counts[category]} nominations, {len(finalists)}/{MAX_FINALISTS} finalists"]
-        for number, (_, caption) in enumerate(finalists, start=1):
-            lines.append(f"{number}. {discord.utils.escape_markdown(caption)}")
-        embed.add_field(name=category, value="\n".join(lines), inline=False)
-    await reply(interaction, embed=embed)
+        lines = [
+            f"*{CATEGORY_DESCRIPTIONS[category]}*",
+            f"{counts[category]} nominations, {len(finalists)}/10 finalists",
+        ]
+        top = sorted(
+            (key for key in times if key[0] == category),
+            key=lambda key: (-times[key], shown_name[key].casefold()),
+        )[:10] # Shows the top 10 nominees per category by number of votes
+        if top:
+            lines.append("**Top nominees:**")
+            for number, key in enumerate(top, start=1):
+                name = discord.utils.escape_markdown(shown_name[key])
+                lines.append(f"{number}. {name} ({times[key]})")
+        fields.append((category, "\n".join(lines)))
+        if finalists:
+            lines = [
+                f"{number}. {discord.utils.escape_markdown(caption)}"
+                for number, (_, caption) in enumerate(finalists, start=1)
+            ]
+            fields.append((f"{category}: finalists", "\n".join(lines)))
+
+    # Split across messages so each stays under Discord's 6000-character embed limit
+    title = "Awards status"
+    embeds = [discord.Embed(title=title, description=f"Nominations are {state}. {optout_count} member(s) opted out.")]
+    for name, value in fields:
+        value = value if len(value) <= 1024 else value[:1021] + "..."
+        embed = embeds[-1]
+        if len(embed) + len(name) + len(value) > 5500 or len(embed.fields) >= 25:
+            embed = discord.Embed(title=f"{title} (continued)")
+            embeds.append(embed)
+        embed.add_field(name=name, value=value, inline=False)
+    for embed in embeds:
+        await reply(interaction, embed=embed)
 
 
 # Download nominations as spreadsheets
@@ -393,16 +495,16 @@ async def export(interaction: discord.Interaction):
 
 # Add a poll option
 @awards.command(name="finalist-add", description="Add a finalist. The caption becomes a poll option.")
-@app_commands.describe(category="Which award", caption=f"What people vote on (max {CAPTION_LIMIT} characters)")
+@app_commands.describe(category="Which award", caption=f"What people vote on (max 55 characters)")
 @app_commands.choices(category=CATEGORY_CHOICES)
 async def finalist_add(
     interaction: discord.Interaction,
     category: app_commands.Choice[str],
-    caption: app_commands.Range[str, 1, CAPTION_LIMIT],
+    caption: app_commands.Range[str, 1, 55],
 ):
     finalists = finalists_for(category.value)
-    if len(finalists) >= MAX_FINALISTS:
-        await reply(interaction, f"{category.value} already has {MAX_FINALISTS} finalists. Remove one first.")
+    if len(finalists) >= 10:
+        await reply(interaction, f"{category.value} already has 10 finalists. Remove one first.")
         return
     caption = caption.strip()
     db.execute("INSERT INTO finalists (category, caption) VALUES (?, ?)", (category.value, caption))
@@ -418,7 +520,7 @@ async def finalist_add(
 async def finalist_remove(
     interaction: discord.Interaction,
     category: app_commands.Choice[str],
-    number: app_commands.Range[int, 1, MAX_FINALISTS],
+    number: app_commands.Range[int, 1, 10],
 ):
     finalists = finalists_for(category.value)
     if number > len(finalists):
@@ -463,11 +565,13 @@ async def post_polls(
     await interaction.response.defer(ephemeral=True, thinking=True)
     set_setting("nominations_open", "no")
     for category, finalists in ready:
-        poll = discord.Poll(question=category, duration=dt.timedelta(days=days))
+        poll = discord.Poll(question=category_label(category, limit=300), duration=dt.timedelta(days=days))
         for _, caption in finalists:
             poll.add_answer(text=caption)
         await channel.send(poll=poll)
         set_setting("polls_posted_in", str(channel.id))
+    voting_ends = now() + dt.timedelta(days=days)
+    set_setting("voting_ends", voting_ends.isoformat(timespec="seconds"))
 
     message = f"Posted {len(ready)} poll(s) in {channel.mention} for {days} day(s). Nominations are closed."
     if skipped:
