@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 
 # Settings
 # Category name: short description shown to members (keep it under ~60 characters)
+# Change these to your own awards
 CATEGORY_DESCRIPTIONS = {
     "Crashout of the Year": "The most spectacular meltdown of the year",
     "Ban of the Year": "The most memorable banishment of the year",
@@ -28,6 +29,7 @@ CATEGORY_DESCRIPTIONS = {
     "Honorable Mention": "Just deserves a shoutout that fits nowhere else",
 }
 CATEGORIES = list(CATEGORY_DESCRIPTIONS)
+MIN_FINALISTS = 3  # A category needs this many finalists to get a poll
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(HERE, ".env"))
@@ -209,6 +211,20 @@ async def reply(interaction, content=None, **kwargs):
         await interaction.response.send_message(content, ephemeral=True, **kwargs)
 
 
+async def send_fields(interaction, title, fields, description=None):
+    # Split across messages so each stays under Discord's 6000-character embed limit
+    embeds = [discord.Embed(title=title, description=description)]
+    for name, value in fields:
+        value = value if len(value) <= 1024 else value[:1021] + "..."
+        embed = embeds[-1]
+        if len(embed) + len(name) + len(value) > 5500 or len(embed.fields) >= 25:
+            embed = discord.Embed(title=f"{title} (continued)")
+            embeds.append(embed)
+        embed.add_field(name=name, value=value, inline=False)
+    for embed in embeds:
+        await reply(interaction, embed=embed)
+
+
 # Bot
 
 class AwardsBot(discord.Client):
@@ -315,17 +331,34 @@ async def nominate(
     await reply(interaction, f"You nominated {name} for {category} ({CATEGORY_DESCRIPTIONS[category]}).")
 
 
+# Popup where they type YES before being opted out
+class OptOutConfirm(discord.ui.Modal, title="Opt out of the awards"):
+    answer = discord.ui.Label(
+        text="Type YES to opt out. You can't undo this.",
+        component=discord.ui.TextInput(max_length=3),
+    )
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if self.answer.component.value.strip() != "YES":
+            await reply(interaction, "You're not opted out. To opt out, use /optout again and type YES.")
+            return
+        user = interaction.user
+        db.execute(
+            "INSERT OR REPLACE INTO optouts (user_id, username, display_name, created_at)"
+            " VALUES (?, ?, ?, ?)",
+            (user.id, user.name, user.display_name, timestamp()),
+        )
+        db.commit()
+        await reply(interaction, "You're opted out. Nobody can nominate you.")
+
+
 # Opt out of the awards
 @bot.tree.command(description="Opt out of nominations, meaning no one can nominate you. YOU CANNOT UNDO THIS. THIS IS PERMANENT. ")
 async def optout(interaction: discord.Interaction):
-    user = interaction.user
-    db.execute(
-        "INSERT OR REPLACE INTO optouts (user_id, username, display_name, created_at)"
-        " VALUES (?, ?, ?, ?)",
-        (user.id, user.name, user.display_name, timestamp()),
-    )
-    db.commit()
-    await reply(interaction, "You're opted out. Nobody can nominate you.")
+    if opted_out(interaction.user.id):
+        await reply(interaction, "You're already opted out.")
+        return
+    await interaction.response.send_modal(OptOutConfirm())
 
 
 # Explain the awards to everyone w /awards-info
@@ -399,9 +432,9 @@ async def close_nominations(interaction: discord.Interaction):
     await reply(interaction, "Nominations are closed.")
 
 
-# Show counts, top nominees and finalists
-@awards.command(name="status", description="Nomination counts, top nominees and finalists for each category")
-async def status(interaction: discord.Interaction):
+# Show nomination counts and top nominees
+@awards.command(name="status-of-nominations", description="Nomination counts and top nominees for each category")
+async def status_of_nominations(interaction: discord.Interaction):
     rows = visible_nominations()
     counts = Counter(row[0] for row in rows)
     # Count each nominee once per category (same person typed differently counts together)
@@ -410,14 +443,9 @@ async def status(interaction: discord.Interaction):
     (optout_count,) = db.execute("SELECT COUNT(*) FROM optouts").fetchone()
     state = "open" if nominations_open() else "closed"
 
-    # Two fields per category so neither goes over Discord's 1024-character field limit
     fields = []
     for category in CATEGORIES:
-        finalists = finalists_for(category)
-        lines = [
-            f"*{CATEGORY_DESCRIPTIONS[category]}*",
-            f"{counts[category]} nominations, {len(finalists)}/10 finalists",
-        ]
+        lines = [f"{counts[category]} nominations"]
         top = sorted(
             (key for key in times if key[0] == category),
             key=lambda key: (-times[key], shown_name[key].casefold()),
@@ -428,25 +456,9 @@ async def status(interaction: discord.Interaction):
                 name = discord.utils.escape_markdown(shown_name[key])
                 lines.append(f"{number}. {name} ({times[key]})")
         fields.append((category, "\n".join(lines)))
-        if finalists:
-            lines = [
-                f"{number}. {discord.utils.escape_markdown(caption)}"
-                for number, (_, caption) in enumerate(finalists, start=1)
-            ]
-            fields.append((f"{category}: finalists", "\n".join(lines)))
 
-    # Split across messages so each stays under Discord's 6000-character embed limit
-    title = "Awards status"
-    embeds = [discord.Embed(title=title, description=f"Nominations are {state}. {optout_count} member(s) opted out.")]
-    for name, value in fields:
-        value = value if len(value) <= 1024 else value[:1021] + "..."
-        embed = embeds[-1]
-        if len(embed) + len(name) + len(value) > 5500 or len(embed.fields) >= 25:
-            embed = discord.Embed(title=f"{title} (continued)")
-            embeds.append(embed)
-        embed.add_field(name=name, value=value, inline=False)
-    for embed in embeds:
-        await reply(interaction, embed=embed)
+    description = f"Nominations are {state}. {optout_count} member(s) opted out."
+    await send_fields(interaction, "Nominations status", fields, description)
 
 
 # Download nominations as spreadsheets
@@ -492,6 +504,34 @@ async def export(interaction: discord.Interaction):
         ],
     )
 
+# List who opted out and when
+@awards.command(name="optouts", description="List members who opted out")
+async def list_optouts(interaction: discord.Interaction):
+    rows = db.execute(
+        "SELECT username, display_name, created_at FROM optouts ORDER BY created_at"
+    ).fetchall()
+    if not rows:
+        await reply(interaction, "Nobody has opted out.")
+        return
+
+    # Stop at 1000 characters, have to export to see the rest
+    lines, length = [], 0
+    for username, display_name, created_at in rows:
+        name = username if display_name == username else f"{username} ({display_name})"
+        when = int(dt.datetime.fromisoformat(created_at).timestamp())
+        line = f"- {discord.utils.escape_markdown(name)}, <t:{when}:f>"
+        length += len(line) + 1
+        if length > 1000:
+            break
+        lines.append(line)
+
+    text = "\n".join(lines)
+    if len(lines) < len(rows):
+        text += (
+            f"\n\n…and {len(rows) - len(lines)} more."
+            " Use `/awards export` to see the full list of users who opted out."
+        )
+    await reply(interaction, embed=discord.Embed(title=f"Opted out ({len(rows)})", description=text))
 
 # Add a poll option
 @awards.command(name="finalist-add", description="Add a finalist. The caption becomes a poll option.")
@@ -514,8 +554,8 @@ async def finalist_add(
 
 
 # Remove a poll option
-@awards.command(name="finalist-remove", description="Remove a finalist (numbers are in /awards status)")
-@app_commands.describe(category="Which award", number="The finalist's number in /awards status")
+@awards.command(name="finalist-remove", description="Remove a finalist (numbers are in /awards status-of-finalists)")
+@app_commands.describe(category="Which award", number="The finalist's number in /awards status-of-finalists")
 @app_commands.choices(category=CATEGORY_CHOICES)
 async def finalist_remove(
     interaction: discord.Interaction,
@@ -532,8 +572,24 @@ async def finalist_remove(
     await reply(interaction, f"Removed from {category.value}: {discord.utils.escape_markdown(caption)}")
 
 
+# Show each poll and its finalists without posting anything
+@awards.command(name="status-of-finalists", description="Status of finalists for each category. Using `/awards post-polls` will post these!")
+async def status_of_finalists(interaction: discord.Interaction):
+    fields = []
+    for category in CATEGORIES:
+        finalists = finalists_for(category)
+        lines = [
+            f"{number}. {discord.utils.escape_markdown(caption)}"
+            for number, (_, caption) in enumerate(finalists, start=1)
+        ]
+        if len(finalists) < MIN_FINALISTS:
+            lines.append(f"*Can't be posted! needs at least {MIN_FINALISTS} Finalists*")
+        fields.append((category_label(category, limit=256), "\n".join(lines)))
+    await send_fields(interaction, f"Status of Finalists: need at least {MIN_FINALISTS} per category to post", fields)
+
+
 # Post one poll per category
-@awards.command(name="post-polls", description="Close nominations and post one poll per category")
+@awards.command(name="post-polls", description="Close nominations and post one poll per category. WARNING: this will post all polls at once.")
 @app_commands.describe(
     channel="Where to post the polls",
     days="How many days voting stays open",
@@ -551,10 +607,10 @@ async def post_polls(
         return
 
     ready = [(c, finalists_for(c)) for c in CATEGORIES]
-    skipped = [c for c, finalists in ready if len(finalists) < 2]
-    ready = [(c, finalists) for c, finalists in ready if len(finalists) >= 2]
+    skipped = [c for c, finalists in ready if len(finalists) < MIN_FINALISTS]
+    ready = [(c, finalists) for c, finalists in ready if len(finalists) >= MIN_FINALISTS]
     if not ready:
-        await reply(interaction, "No category has 2 finalists yet.")
+        await reply(interaction, f"No category has {MIN_FINALISTS} finalists yet.")
         return
 
     perms = channel.permissions_for(channel.guild.me)
