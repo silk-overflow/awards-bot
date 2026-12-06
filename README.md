@@ -1,35 +1,37 @@
 # Awards Bot
 
-Collects award nominations, displays the top nominees, then posts them as Discord polls. All data collected is downloadable with the `export` command. Members can opt out, Mods can easily view who opted out.
+Collects award nominations, then posts them as Discord polls. All data collected is downloadable with the Export button on `/awards dashboard`. Members can opt out, mods can easily view who opted out.
+
+## How To Use
+
+i. Use `/awards post-panel` to post the voting dashboard, in any channel you choose, for however many days you choose.
+
+ii. Use `/awards dashboard` to open the voting management dashboard.
+
+iii. When ready to post polls, use command `/awards post-polls`. Polls will be posted in any channel you choose for any length of time you choose
+
 
 ## Commands
 
 | Who | Command | What it does |
 |---|---|---|
-| Members | `/nominate` | Pick a category, then pick or type who |
 | Members | `/optout` | Opt out of nominations. A popup asks them to type YES to confirm |
-| Members | `/awards-info` | States if nominations are open/closed, nomination deadline, how to take part and the rules |
-| Mods | `/awards open-nominations` / `close-nominations` | Turn nominations on for however many days you choose, and turns them off. |
-| Mods | `/awards status-of-nominations` | Per category, displays: i. Nomination counts ii. Top nominees |
-| Mods | `/awards status-of-finalists` | Displays the finalists as they will appear in the polls |
-| Mods | `/awards export` | Download nominations and opt-outs data |
-| Mods | `/awards optouts` | List who opted out(username, nickname) and when |
-| Mods | `/awards finalist-add` / `finalist-remove` | Build each poll by adding/removing finalists |
+| Mods | `/awards post-panel` | Posts the **Nominations** dashboard in a channel you choose, for however many days you choose |
+| Mods | `/awards close-nominations` | Closes nominations before the deadline. Post the panel again to reopen them |
+| Mods | `/awards dashboard` | Opens a private & temporary management panel with buttons for nominations, finalists, opt-outs and export |
 | Mods | `/awards post-polls` | Close nominations and post all polls at once in a channel you choose, for however many days you choose |
 
-Rules: Users have to have been in server for X many days, get one nomination per category, and can't nominate themselves nor anyone else who opted out.
+Rules: Users have to have been in server for X many days, get one nomination per category, and can't nominate themselves nor anyone else who opted out
 
 Notes:
 
-* This is intended as a rough PROTOTYPE bot only
+* This is version 2 of the rough prototype
 
-* Any member who used `/optout` is hidden from the suggestions and can not be nominated. As a secondary precaution, `optout.csv` contains all usernames who opted out, to crossreference against the finalists lists.
+* Any member who used `/optout` can not be nominated. As a secondary precaution, `optouts.csv` contains all usernames who opted out, to crossreference against the finalists lists.
 
-* Award categories are easily changed in `bot.py` on Line 18
+* Award categories are easily changed in `bot.py` on Line 21.
 
-* "Finalists" are the users who will be posted in the polls. As a safety feature, all finalists must be manually added. 
-
-* View a 'draft' of each poll by using `status-of-finalists`
+* "Finalists" are the users who will be posted in the polls. As a safety feature, all finalists must be manually added.
 
 * I can reprogram to have anonymous voting, by making voting occur inside the bot and not in public Discord polls.
 
