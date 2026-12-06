@@ -38,3 +38,5 @@ Notes:
 * Everytime someone uses a 'mod' command, it permanently records this action to a mod log(can remove this feature)
 
 * All the files needed to run the bot are in this repo for easy download. copy-paste the `env.example` for the `.env` file
+
+* Bot uses `View Channel` `Send Messages` `Embed Links` `Send Polls` permissions. It also has `Server Members Intent` turned on in order to find users to nominate.
