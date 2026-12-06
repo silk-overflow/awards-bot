@@ -1,4 +1,4 @@
-# Awards Bot
+# Prototype of Awards Bot: v2
 
 Collects award nominations, then posts them as Discord polls. All data collected is downloadable with the Export button on `/awards dashboard`. Members can opt out, mods can easily view who opted out.
 
