@@ -35,6 +35,4 @@ Notes:
 
 * I can reprogram to have anonymous voting, by making voting occur inside the bot and not in public Discord polls.
 
-* Everytime someone uses a 'mod' command, it permanently records this action to a mod log(can remove this feature)
-
 * All the files needed to run the bot are in this repo for easy download. copy-paste the `env.example` for the `.env` file

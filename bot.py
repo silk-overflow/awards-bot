@@ -44,7 +44,6 @@ if not TOKEN or not GUILD_ID.isdigit():
     raise SystemExit("Fill in DISCORD_TOKEN and GUILD_ID in .env first.")
 GUILD = discord.Object(id=int(GUILD_ID))
 MIN_DAYS_IN_SERVER = int(os.getenv("MIN_DAYS_IN_SERVER", "30"))
-MOD_LOG_ID = int(os.getenv("MOD_LOG_CHANNEL_ID") or 0)
 
 db = sqlite3.connect(os.path.join(HERE, "awards.db"))
 db.executescript(
@@ -298,33 +297,6 @@ class AwardsBot(discord.Client):
         print(f"Logged in as {self.user} on {server}. Nominations are {state}.")
         if MIN_DAYS_IN_SERVER == 0:
             print("MIN_DAYS_IN_SERVER is 0. Change it before going live.")
-
-    async def on_app_command_completion(self, interaction, command):
-        # Post mod commands to the mod log
-        if command.parent is not awards:
-            return
-        options = ", ".join(f"{name}: {value}" for name, value in interaction.namespace)
-        text = f"used /{command.qualified_name}"
-        if options:
-            text += f" ({options})"
-        await log_mod_action(interaction, text)
-
-
-async def log_mod_action(interaction, action):
-    # Also used by dashboard buttons, which don't count as commands
-    if not MOD_LOG_ID:
-        return
-    channel = interaction.client.get_channel(MOD_LOG_ID)
-    if channel is None:
-        print("Can't find the mod log. Check MOD_LOG_CHANNEL_ID.")
-        return
-    text = f"{interaction.user.mention} {action}"
-    try:
-        await channel.send(
-            discord.utils.escape_markdown(text), allowed_mentions=discord.AllowedMentions.none()
-        )
-    except discord.Forbidden:
-        print("No permission to post in the mod log.")
 
 
 bot = AwardsBot()
@@ -840,42 +812,12 @@ def add_finalists(category, captions):
     return added
 
 
-# Remove finalists by ID. Returns the captions that were removed
+# Remove finalists by ID, only ones still in this category
 def remove_finalists(category, finalist_ids):
-    # Only ones still in this category
-    current = dict(finalists_for(category))
-    removed = [i for i in finalist_ids if i in current]
-    db.executemany("DELETE FROM finalists WHERE id = ?", [(i,) for i in removed])
-    db.commit()
-    return [current[i] for i in removed]
-
-
-# Add finalists from the top nominees
-def nominee_picker(cat):
-    # Top nominees who aren't finalists yet. Picking adds them with their name as the caption
-    category = CATEGORIES[cat]
-    finalists = finalists_for(category)
-    room = MAX_FINALISTS - len(finalists)
-    if room <= 0:
-        return None
-    taken = {caption.casefold() for _, caption in finalists}
-    _, times, shown_name = nomination_tally()
-    options = []
-    for name, count in top_nominees(times, shown_name, category, limit=25):
-        caption = shorten(name, MAX_CAPTION)
-        if caption.casefold() in taken:
-            continue
-        taken.add(caption.casefold())
-        options.append(discord.SelectOption(label=caption, value=caption, description=f"Nominated {count} time(s)"))
-    if not options:
-        return None
-    select = DashSelect(
-        "add", "fin", cat,
-        placeholder="Add finalists from the top nominees",
-        options=options,
-        max_values=min(len(options), room),
+    db.executemany(
+        "DELETE FROM finalists WHERE id = ? AND category = ?", [(i, category) for i in finalist_ids]
     )
-    return discord.ui.ActionRow(select)
+    db.commit()
 
 
 # Remove finalists
@@ -1006,7 +948,6 @@ def award_finalists_screen(cat):
         text_block(*info),
         discord.ui.Separator(),
         text_block(*lines),
-        nominee_picker(cat),
         finalist_remover(cat),
         award_picker("fin", "See another award", current=cat),
         discord.ui.ActionRow(*buttons),
@@ -1101,7 +1042,6 @@ class DashButton(
             elif self.screen == "export":
                 message, files = export_files()
                 await reply(interaction, message, files=files)
-                await log_mod_action(interaction, "used Export on the management dashboard")
             else:
                 await interaction.response.edit_message(view=dashboard(self.screen, self.cat, self.page))
         except Exception as error:
@@ -1110,9 +1050,9 @@ class DashButton(
 
 class DashSelect(
     discord.ui.DynamicItem[discord.ui.Select],
-    template=r"awards:dash-(?P<action>pick|add|remove):(?P<screen>[a-z]+):(?P<cat>\d+)",
+    template=r"awards:dash-(?P<action>pick|remove):(?P<screen>[a-z]+):(?P<cat>\d+)",
 ):
-    # pick: open an award's screen. add and remove: change that award's finalists
+    # pick: open an award's screen. remove: take finalists off that award
     def __init__(self, action, screen, cat=0, **select_options):
         super().__init__(discord.ui.Select(custom_id=f"awards:dash-{action}:{screen}:{cat}", **select_options))
         self.action, self.screen, self.cat = action, screen, cat
@@ -1133,16 +1073,8 @@ class DashSelect(
             if self.cat >= len(CATEGORIES):
                 await interaction.response.edit_message(view=dashboard())
                 return
-            category = CATEGORIES[self.cat]
-            if self.action == "add":
-                changed = add_finalists(category, values)
-                action = f"added finalists to {category} on the management dashboard"
-            else:
-                changed = remove_finalists(category, [int(v) for v in values])
-                action = f"removed finalists from {category} on the management dashboard"
+            remove_finalists(CATEGORIES[self.cat], [int(v) for v in values])
             await interaction.response.edit_message(view=dashboard("fin", self.cat))
-            if changed:
-                await log_mod_action(interaction, f"{action}: {', '.join(changed)}")
         except Exception as error:
             await report_error(interaction, error)
 
@@ -1169,7 +1101,6 @@ class FinalistForm(Popup, title="Add a finalist"):
                 await reply(interaction, "The caption can't be blank.")
             return
         await interaction.response.edit_message(view=dashboard("fin", self.cat))
-        await log_mod_action(interaction, f"added a finalist to {category} on the management dashboard: {caption}")
 
 
 bot.tree.add_command(awards)
