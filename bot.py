@@ -32,13 +32,16 @@ CATEGORY_DESCRIPTIONS = {
     "Biggest Redditor Energy": "The most Reddit-like user",
     "Most Terminally Online": "The user who is constantly posting in Novacord... can you just log off?",
     "Most likely to Bottom": "... no explanation needed.",
-    "RnD MVP": "The user who contributed the most to the relationships-and-dating channel.. for better or worse.",
+    "RnD MVP": "The user with the best contributions to the relationships-and-dating channel.. for better or worse.",
     "Honorable Mention": "Just deserves a shoutout that fits nowhere else",
 }
 CATEGORIES = list(CATEGORY_DESCRIPTIONS)
 MIN_FINALISTS = 3  # A category needs this many finalists to get a poll... I arbitrarily picked 3
 MAX_FINALISTS = 10  # Discord polls allow only 10 answers
 MAX_CAPTION = 55  # Discord poll answers allow only 55 characters
+REPLY_MINUTES = 2  # Private replies delete themselves after this long
+DASHBOARD_MINUTES = 5  # The mod dashboard closes after this long
+# Keep both under 15. After that Discord won't let the bot delete them
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(HERE, ".env"))
@@ -247,12 +250,14 @@ def make_csv(header, rows):
     return io.BytesIO(text.getvalue().encode("utf-8-sig"))  # utf-8-sig for Excel
 
 
-async def reply(interaction, content=None, **kwargs):
-    # Only the user sees it
+async def reply(interaction, content=None, delete_after=REPLY_MINUTES * 60, **kwargs):
+    # Only the user sees it. Deletes itself after delete_after seconds, or never if None
     if interaction.response.is_done():
-        await interaction.followup.send(content, ephemeral=True, **kwargs)
+        message = await interaction.followup.send(content, ephemeral=True, wait=True, **kwargs)
+        if delete_after is not None:
+            await message.delete(delay=delete_after)  # Waits in the background
     else:
-        await interaction.response.send_message(content, ephemeral=True, **kwargs)
+        await interaction.response.send_message(content, ephemeral=True, delete_after=delete_after, **kwargs)
 
 
 async def report_error(interaction, error):
@@ -723,7 +728,13 @@ OPTOUTS_PER_PAGE = 10
 
 @awards.command(name="dashboard", description="Open a private panel with nominations, finalists, opt-outs and export")
 async def open_dashboard(interaction: discord.Interaction):
-    await reply(interaction, view=dashboard())
+    await reply(interaction, view=dashboard(), delete_after=DASHBOARD_MINUTES * 60)
+
+
+def dashboard_closes(interaction):
+    # A set time after the dashboard was opened
+    opened = interaction.message.created_at if interaction.message else now()
+    return opened + dt.timedelta(minutes=DASHBOARD_MINUTES)
 
 
 def dashboard(screen="home", cat=0, page=0):
@@ -856,7 +867,6 @@ def home_screen():
             go("Finalists", "fins", main=True),
             go("Opt-outs", "opts", main=True),
             go("Export", "export"),
-            go("Refresh", "home"),
         ),
     ]
 
@@ -872,7 +882,7 @@ def nominations_screen():
     return [
         text_block(f"## Nominations ({sum(counts.values())})", *lines),
         award_picker("nom", "See the top nominees for an award"),
-        discord.ui.ActionRow(go("Home", "home"), go("Refresh", "noms")),
+        discord.ui.ActionRow(go("Home", "home")),
     ]
 
 
@@ -894,7 +904,6 @@ def nominees_screen(cat):
             go("All awards", "noms"),
             go("Finalists for this award", "fin", cat),
             go("Home", "home"),
-            go("Refresh", "nom", cat),
         ),
     ]
 
@@ -916,7 +925,7 @@ def finalists_screen():
         discord.ui.Separator(),
         text_block(*lines),
         award_picker("fin", "See the finalists for an award"),
-        discord.ui.ActionRow(go("Home", "home"), go("Refresh", "fins")),
+        discord.ui.ActionRow(go("Home", "home")),
     ]
 
 
@@ -946,7 +955,6 @@ def award_finalists_screen(cat):
         go("Nominees for this award", "nom", cat),
         go("All finalists", "fins"),
         go("Home", "home"),
-        go("Refresh", "fin", cat),
     ]
     return [
         text_block(*info),
@@ -970,7 +978,7 @@ def optouts_screen(page):
         buttons.append(go("Previous", "opts", page=page - 1))
     if page < pages - 1:
         buttons.append(go("Next", "opts", page=page + 1))
-    buttons += [go("Home", "home"), go("Refresh", "opts", page=page)]
+    buttons.append(go("Home", "home"))
     return [
         text_block(f"## Opted out ({len(rows)})", *lines, f"-# Page {page + 1} of {pages}"),
         discord.ui.ActionRow(*buttons),
@@ -1016,10 +1024,14 @@ def export_files():
 
 async def dashboard_check(interaction):
     # Only the mod who opened the panel can see it, so only allow clicks on private messages
-    if interaction.message and interaction.message.flags.ephemeral:
-        return True
-    await reply(interaction, "Open the dashboard with /awards dashboard.")
-    return False
+    if not (interaction.message and interaction.message.flags.ephemeral):
+        await reply(interaction, "Open the dashboard with /awards dashboard.")
+        return False
+    # Normally it's gone by now, but a bot restart stops the timer that deletes it
+    if now() >= dashboard_closes(interaction):
+        await reply(interaction, "This dashboard has closed. Open a new one with /awards dashboard.")
+        return False
+    return True
 
 
 class DashButton(
@@ -1045,7 +1057,7 @@ class DashButton(
                 await interaction.response.send_modal(FinalistForm(self.cat))
             elif self.screen == "export":
                 message, files = export_files()
-                await reply(interaction, message, files=files)
+                await reply(interaction, message, files=files, delete_after=None)  # Kept, so the files can be saved
             else:
                 await interaction.response.edit_message(view=dashboard(self.screen, self.cat, self.page))
         except Exception as error:
@@ -1103,6 +1115,10 @@ class FinalistForm(Popup, title="Add a finalist"):
                 await reply(interaction, f"{category} already has {MAX_FINALISTS} finalists. Remove one first.")
             else:
                 await reply(interaction, "The caption can't be blank.")
+            return
+        if now() >= dashboard_closes(interaction):
+            # The dashboard closed while the popup was open, so there's nothing to update
+            await reply(interaction, f"Added {discord.utils.escape_markdown(caption)} to {category}. Open /awards dashboard to see it.")
             return
         await interaction.response.edit_message(view=dashboard("fin", self.cat))
 
