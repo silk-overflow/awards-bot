@@ -27,7 +27,7 @@ Notes:
 
 * This is version 2 of the rough prototype
 
-* Any member who used `/optout` can not be nominated. As a secondary precaution, `optouts.csv` contains all usernames who opted out, to crossreference against the finalists lists.
+* Any member who used `/optout` can not be nominated. As a secondary precaution, `optouts.csv` contains all usernames who opted out, to crossreference against the finalists lists. same with `manualnominations.csv`
 
 * Award categories are easily changed in `bot.py` on Line 21.
 

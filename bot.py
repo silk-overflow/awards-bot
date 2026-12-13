@@ -986,7 +986,7 @@ def optouts_screen(page):
 
 
 def export_files():
-    # The spreadsheets for nominations and opt-outs. Returns a message and a list of discord.File objects
+    # The spreadsheets for nominations, typed-in nominations and opt-outs. Returns a message and a list of discord.File objects
     rows = visible_nominations()
     (total,) = db.execute("SELECT COUNT(*) FROM nominations").fetchone()
     optouts = optout_rows()
@@ -1011,12 +1011,28 @@ def export_files():
     )
     optouts_file = make_csv(["username", "display_name", "opted_out_at"], optouts)
 
-    message = f"{len(rows)} nominations, {len(optouts)} opt-outs."
+    # Names typed in by hand, so no member account is linked. Sorted by name within each award
+    # so near-duplicates sit together
+    manual = [row for row in rows if not row[2]]
+    manual.sort(key=lambda r: (award_order(r[0]), normalize(r[1]), r[4]))
+    manual_table = []
+    for row in manual:
+        category, nominee, _, submitted_by, submitted_at = row
+        manual_table.append(
+            (category, nominee, normalize(nominee), times[nominee_key(row)], submitted_by, submitted_at)
+        )
+    manual_file = make_csv(
+        ["category", "typed_name", "grouped_as", "times_nominated", "submitted_by", "submitted_at"],
+        manual_table,
+    )
+
+    message = f"{len(rows)} nominations ({len(manual)} typed in by hand), {len(optouts)} opt-outs."
     hidden = total - len(rows)
     if hidden:
         message += f" {hidden} left out because the nominee opted out."
     files = [
         discord.File(nominations_file, filename="nominations.csv"),
+        discord.File(manual_file, filename="manualnominations.csv"),
         discord.File(optouts_file, filename="optouts.csv"),
     ]
     return message, files
