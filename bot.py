@@ -454,26 +454,27 @@ def panel_embed(deadline, is_open=True):
     return discord.Embed(title=f"{EVENT_NAME} awards", description=f"{status}\n\n{lines}"[:4096])
 
 
+panel_text = {}  # What each awards post shows now, so posts that are up to date aren't edited again
+
+
 @tasks.loop(minutes=1)
 async def refresh_panels():
-    # Updates the time left on every awards post. Once nominations close, each post gets one last edit
-    is_open = nominations_open()
-    deadline = get_time_setting("nominations_deadline")
-    if is_open and not deadline:
-        return  # No end date, so nothing to count down
-    embed = panel_embed(deadline, is_open)
+    # Keeps every awards post showing whether nominations are open and the time left.
+    # Posts stay on the list after nominations close, so they show it again if they reopen
+    embed = panel_embed(get_time_setting("nominations_deadline"), nominations_open())
     for message_id, channel_id in db.execute("SELECT message_id, channel_id FROM panels").fetchall():
+        if panel_text.get(message_id) == embed.description:
+            continue
         message = bot.get_partial_messageable(channel_id).get_partial_message(message_id)
         try:
             await message.edit(embed=embed)
-            done = not is_open  # That was its last edit
+            panel_text[message_id] = embed.description
         except (discord.NotFound, discord.Forbidden):
-            done = True  # Deleted, or the bot can't see it anymore
-        except discord.HTTPException:
-            done = False  # Discord had a hiccup. Tries again next minute
-        if done:
+            # Deleted, or the bot can't see it anymore
             db.execute("DELETE FROM panels WHERE message_id = ?", (message_id,))
             db.commit()
+        except discord.HTTPException:
+            pass  # Discord had a hiccup. Tries again next minute
 
 
 def my_nominations(user_id):
@@ -638,11 +639,34 @@ awards = app_commands.Group(
 )
 
 
+def start_nominations(deadline):
+    # Opens nominations. No deadline means no end date. Returns what to tell the mod
+    set_setting("nominations_open", "yes")
+    if deadline:
+        set_setting("nominations_deadline", deadline.isoformat(timespec="seconds"))
+        return f"Nominations are open until {discord_time(deadline)}."
+    set_setting("nominations_deadline", "")
+    return "Nominations are open with no end date."
+
+
 # Turn nominations off
 @awards.command(name="close-nominations", description="Stop accepting nominations")
 async def close_nominations(interaction: discord.Interaction):
     set_setting("nominations_open", "no")
     await reply(interaction, "Nominations are closed.")
+
+
+# Turn nominations back on without posting a new awards message
+@awards.command(name="open-nominations", description="Open nominations again without posting a new awards message")
+@app_commands.describe(days="How many days nominations stay open. Leave it out for no end date")
+async def open_nominations(interaction: discord.Interaction, days: app_commands.Range[int, 1, 60] = None):
+    opened = start_nominations(now() + dt.timedelta(days=days) if days else None)
+    (posts,) = db.execute("SELECT COUNT(*) FROM panels").fetchone()
+    if posts:
+        opened += " The awards posts update within a minute."
+    else:
+        opened += " There's no awards post for members to click. Use /awards post-panel to post one."
+    await reply(interaction, opened)
 
 
 # Post the awards message with the Nominate someone button, then open nominations
@@ -659,14 +683,8 @@ async def post_panel(
         return
     deadline = now() + dt.timedelta(days=days) if days else None
     message = await channel.send(embed=panel_embed(deadline), view=NominatePanel())
-    # Only opens once the post went through. No days means no end date
-    set_setting("nominations_open", "yes")
-    if deadline:
-        set_setting("nominations_deadline", deadline.isoformat(timespec="seconds"))
-        opened = f"Nominations are open until {discord_time(deadline)}."
-    else:
-        set_setting("nominations_deadline", "")
-        opened = "Nominations are open with no end date."
+    # Only opens once the post went through
+    opened = start_nominations(deadline)
     # Remember the post so refresh_panels can update its time left
     db.execute("INSERT INTO panels (message_id, channel_id) VALUES (?, ?)", (message.id, channel.id))
     db.commit()

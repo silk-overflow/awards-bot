@@ -17,7 +17,8 @@ iii. When ready to post polls, use command `/awards post-polls`. Polls will be p
 |---|---|---|
 | Members | `/optout` | Opt out of nominations. A popup asks them to type YES to confirm |
 | Mods | `/awards post-panel` | Posts the **Nominations** dashboard in a channel you choose, for however many days you choose |
-| Mods | `/awards close-nominations` | Closes nominations before the deadline. Post the panel again to reopen them |
+| Mods | `/awards close-nominations` | Closes nominations before the deadline, this is a 'just-in-case' safeguard feature. Reopen them with `/awards open-nominations` |
+| Mods | `/awards open-nominations` | Opens nominations again for however many days you choose |
 | Mods | `/awards dashboard` | Opens a private management panel with buttons for nominations, finalists, opt-outs and export |
 | Mods | `/awards post-polls` | Close nominations and post all polls at once in a channel you choose, for however many days you choose |
 
