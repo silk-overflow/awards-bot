@@ -19,21 +19,14 @@ EVENT_NAME = "Novacord 2026 Best Of"
 # Category name: short description shown to members (keep it under ~60 characters)
 # Can change these to your own awards. I just made stuff up tbh
 CATEGORY_DESCRIPTIONS = {
-    "Crashout of the Year": "The most spectacular meltdown of the year",
-    "Ban of the Year": "The most memorable banishment of the year",
-    "Shitposter of The Year": "Posted the most gloriously pointless content",
-    "Best New User": "The best person who joined this year",
-    "Best New Relationship": "Enter the name of one person, and the couple will be voted on together",
-    "Most Likely to be a Bot": "We have questions.",
-    "Best Advice Giver": "Gave the best advice, whether you wanted it or not",
-    "Best Memes of the Year": "Their taste in memes is unmatched",
-    "Desperation Special Honoree": "The user who just wants attention, love, or validation",
-    "Novacord's Mascot": "The user who best represents the spirit of Novacord",
-    "Biggest Redditor Energy": "The most Reddit-like user",
+    "Crashout of the Year": "The most spectacular meltdown of the year.",
+    "Ban of the Year": "The most memorable banishment of the year.",
+    "Shitposter of The Year": "Posted the most gloriously pointless content. A modern artist.",
+    "Best Memes of the Year": "Their taste in memes is unmatched.",
+    "Novacord's Mascot": "The user who best represents the spirit of Novacord.",
     "Most Terminally Online": "The user who is constantly posting in Novacord... can you just log off?",
-    "Most likely to Bottom": "... no explanation needed.",
-    "RnD MVP": "The user with the best contributions to the relationships-and-dating channel.. for better or worse.",
-    "Honorable Mention": "Just deserves a shoutout that fits nowhere else",
+    "Most Different in Person Award": "Their Discord persona and real self have never met. Are sure you're the same person?",
+    "Honorable Mention": "Just deserves a shoutout",
 }
 CATEGORIES = list(CATEGORY_DESCRIPTIONS)
 MIN_FINALISTS = 3  # A category needs this many finalists to get a poll... I arbitrarily picked 3
@@ -41,7 +34,6 @@ MAX_FINALISTS = 10  # Discord polls allow only 10 answers
 MAX_CAPTION = 55  # Discord poll answers allow only 55 characters
 REPLY_MINUTES = 2  # Private replies delete themselves after this long
 DASHBOARD_MINUTES = 5  # The mod dashboard closes after this long
-# Keep both under 15. After that Discord won't let the bot delete them
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(HERE, ".env"))
