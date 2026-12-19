@@ -26,7 +26,6 @@ CATEGORY_DESCRIPTIONS = {
     "Novacord's Mascot": "The user who best represents the spirit of Novacord.",
     "Most Terminally Online": "The user who is constantly posting in Novacord... can you just log off?",
     "Most Different in Person Award": "Their Discord persona and real self have never met. Are sure you're the same person?",
-    "Honorable Mention": "Just deserves a shoutout",
 }
 CATEGORIES = list(CATEGORY_DESCRIPTIONS)
 MIN_FINALISTS = 3  # A category needs this many finalists to get a poll... I arbitrarily picked 3
